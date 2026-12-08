@@ -62,8 +62,14 @@ function getMyIgId_() {
 
 function call_(url) {
   const sep = url.indexOf('?') === -1 ? '?' : '&';
-  const resp = UrlFetchApp.fetch(url + sep + 'access_token=' + encodeURIComponent(getToken_()),
-    { muteHttpExceptions: true });
+  let resp;
+  try {
+    resp = UrlFetchApp.fetch(url + sep + 'access_token=' + encodeURIComponent(getToken_()),
+      { muteHttpExceptions: true });
+  } catch (e) {
+    // Never show the token in error messages
+    throw new Error(String(e.message).replace(/access_token=[^&\s]*/g, 'access_token=HIDDEN'));
+  }
   const body = JSON.parse(resp.getContentText());
   if (body.error) throw new Error(body.error.message);
   return body;
@@ -86,13 +92,16 @@ function fetchBatch_(tabName) {
 
   // Columns: A name, B URL, I intro message sent, L recent post mention
   const rows = src.getRange(2, 1, src.getLastRow() - 1, 12).getValues();
+  // Rows whose name cell is highlighted (any fill other than white) are skipped
+  const fills = src.getRange(2, 1, src.getLastRow() - 1, 1).getBackgrounds();
   let count = 0;
   for (let i = 0; i < rows.length && count < BATCH_SIZE; i++) {
     const rowNum = i + 2;
     const [name, url] = rows[i];
     const introSent = rows[i][8];
     const recent = rows[i][11];
-    if (!name || !url || introSent || recent || done.has(String(rowNum))) continue;
+    const highlighted = !['#ffffff', '#fff', ''].includes(String(fills[i][0]).toLowerCase());
+    if (!name || !url || introSent || recent || highlighted || done.has(String(rowNum))) continue;
 
     const username = usernameFromUrl_(url);
     let record;

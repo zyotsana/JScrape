@@ -1,0 +1,140 @@
+/**
+ * JScrape: pull Instagram bios and last 3 post captions into the sheet.
+ * Uses Instagram's official Graph API (Business Discovery).
+ *
+ * Paste this whole file into Extensions > Apps Script, save, reload the sheet.
+ * A "JScrape" menu appears at the top of the sheet.
+ */
+
+const GRAPH = 'https://graph.facebook.com/v21.0';
+const DATA_TAB = 'IG data';
+const BATCH_SIZE = 10;
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('JScrape')
+    .addItem('1. Save access token', 'saveToken')
+    .addItem('2. Test connection', 'testConnection')
+    .addSeparator()
+    .addItem('Fetch next 10 Ambassadors', 'fetchAmbassadors')
+    .addItem('Fetch next 10 Affiliates', 'fetchAffiliates')
+    .addToUi();
+}
+
+/* ---------- setup ---------- */
+
+function saveToken() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('Paste your long-lived access token', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const token = res.getResponseText().trim();
+  const props = PropertiesService.getUserProperties();
+  props.setProperty('IG_TOKEN', token);
+  props.deleteProperty('IG_USER_ID');
+  ui.alert('Token saved. Now run "2. Test connection".');
+}
+
+function testConnection() {
+  const id = getMyIgId_();
+  SpreadsheetApp.getUi().alert('Connected. Your Instagram business account ID is ' + id + '.');
+}
+
+function getToken_() {
+  const t = PropertiesService.getUserProperties().getProperty('IG_TOKEN');
+  if (!t) throw new Error('No token saved. Use JScrape > 1. Save access token first.');
+  return t;
+}
+
+function getMyIgId_() {
+  const props = PropertiesService.getUserProperties();
+  const cached = props.getProperty('IG_USER_ID');
+  if (cached) return cached;
+  const data = call_(GRAPH + '/me/accounts?fields=' +
+    encodeURIComponent('name,instagram_business_account{id,username}'));
+  const page = (data.data || []).find(p => p.instagram_business_account);
+  if (!page) {
+    throw new Error('No Instagram Business/Creator account found on your Facebook Pages. ' +
+      'Check that your Instagram is linked to your Page and the token has the right permissions.');
+  }
+  props.setProperty('IG_USER_ID', page.instagram_business_account.id);
+  return page.instagram_business_account.id;
+}
+
+function call_(url) {
+  const sep = url.indexOf('?') === -1 ? '?' : '&';
+  const resp = UrlFetchApp.fetch(url + sep + 'access_token=' + encodeURIComponent(getToken_()),
+    { muteHttpExceptions: true });
+  const body = JSON.parse(resp.getContentText());
+  if (body.error) throw new Error(body.error.message);
+  return body;
+}
+
+/* ---------- fetching ---------- */
+
+function fetchAmbassadors() { fetchBatch_('Ambassadors'); }
+function fetchAffiliates() { fetchBatch_('Affiliates'); }
+
+function fetchBatch_(tabName) {
+  const ss = SpreadsheetApp.getActive();
+  const src = ss.getSheetByName(tabName);
+  const out = getDataTab_(ss);
+  const myId = getMyIgId_();
+
+  // Rows already fetched for this tab
+  const done = new Set(out.getDataRange().getValues().slice(1)
+    .filter(r => r[0] === tabName).map(r => String(r[1])));
+
+  // Columns: A name, B URL, I intro message sent, L recent post mention
+  const rows = src.getRange(2, 1, src.getLastRow() - 1, 12).getValues();
+  let count = 0;
+  for (let i = 0; i < rows.length && count < BATCH_SIZE; i++) {
+    const rowNum = i + 2;
+    const [name, url] = rows[i];
+    const introSent = rows[i][8];
+    const recent = rows[i][11];
+    if (!name || !url || introSent || recent || done.has(String(rowNum))) continue;
+
+    const username = usernameFromUrl_(url);
+    let record;
+    try {
+      const fields = 'business_discovery.username(' + username + ')' +
+        '{username,name,biography,followers_count,media.limit(3){caption,timestamp,permalink}}';
+      const data = call_(GRAPH + '/' + myId + '?fields=' + encodeURIComponent(fields));
+      const bd = data.business_discovery;
+      const media = (bd.media && bd.media.data) || [];
+      const post = n => media[n] ? (media[n].timestamp.slice(0, 10) + ': ' + (media[n].caption || '(no caption)')) : '';
+      const link = n => media[n] ? media[n].permalink : '';
+      record = [tabName, rowNum, name, username, 'OK', bd.biography || '',
+        post(0), post(1), post(2), link(0), link(1), link(2), new Date()];
+    } catch (e) {
+      const msg = /cannot be found|does not exist|Invalid user id/i.test(e.message)
+        ? 'Not available (personal or private account): paste captions manually'
+        : 'Error: ' + e.message;
+      record = [tabName, rowNum, name, username, msg, '', '', '', '', '', '', '', new Date()];
+    }
+    out.appendRow(record);
+    count++;
+    Utilities.sleep(500);
+  }
+  SpreadsheetApp.getUi().alert('Fetched ' + count + ' ' + tabName + ' accounts. See the "' + DATA_TAB + '" tab.');
+}
+
+function usernameFromUrl_(url) {
+  return String(url).replace(/\\/g, '')
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
+    .split(/[/?#]/)[0].replace(/^@/, '').trim();
+}
+
+function getDataTab_(ss) {
+  let sh = ss.getSheetByName(DATA_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(DATA_TAB);
+    sh.appendRow(['Tab', 'Row', 'Name', 'Username', 'Status', 'Bio',
+      'Post 1 (newest)', 'Post 2', 'Post 3', 'Post 1 link', 'Post 2 link', 'Post 3 link', 'Fetched at']);
+    sh.setFrozenRows(1);
+    sh.getRange('1:1').setFontWeight('bold');
+    sh.setColumnWidths(6, 4, 300);
+    sh.getRange('F:I').setWrap(true);
+  }
+  return sh;
+}

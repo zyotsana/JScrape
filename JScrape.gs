@@ -98,10 +98,13 @@ function fetchBatch_(tabName) {
     let record;
     try {
       const fields = 'business_discovery.username(' + username + ')' +
-        '{username,name,biography,followers_count,media.limit(3){caption,timestamp,permalink}}';
+        '{username,name,biography,followers_count,media.limit(12){caption,timestamp,permalink}}';
       const data = call_(GRAPH + '/' + myId + '?fields=' + encodeURIComponent(fields));
       const bd = data.business_discovery;
-      const media = (bd.media && bd.media.data) || [];
+      // Sort by date ourselves so pinned posts can't push out newer ones
+      const media = ((bd.media && bd.media.data) || [])
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+        .slice(0, 3);
       const post = n => media[n] ? (media[n].timestamp.slice(0, 10) + ': ' + (media[n].caption || '(no caption)')) : '';
       const link = n => media[n] ? media[n].permalink : '';
       record = [tabName, rowNum, name, username, 'OK', bd.biography || '',

@@ -88,7 +88,8 @@ function fetchBatch_(tabName) {
 
   // Rows already fetched for this tab
   const done = new Set(out.getDataRange().getValues().slice(1)
-    .filter(r => r[0] === tabName).map(r => String(r[1])));
+    .filter(r => r[0] === tabName && !String(r[4]).startsWith('Error'))  // errors are retried next time
+    .map(r => String(r[1])));
 
   // Columns: A name, B URL, I intro message sent, L recent post mention
   const rows = src.getRange(2, 1, src.getLastRow() - 1, 12).getValues();
@@ -123,6 +124,13 @@ function fetchBatch_(tabName) {
         ? 'Not available (personal or private account): paste captions manually'
         : 'Error: ' + e.message;
       record = [tabName, rowNum, name, username, msg, '', '', '', '', '', '', '', new Date()];
+      // Stop the batch on a block or token problem instead of failing every row
+      if (/blocked|access token|session has expired|rate limit|too many calls/i.test(e.message)) {
+        out.appendRow(record);
+        SpreadsheetApp.getUi().alert('Instagram stopped the fetch: ' + e.message +
+          '\n\nNothing is lost. Fix the issue, then run Fetch again to retry.');
+        return;
+      }
     }
     out.appendRow(record);
     count++;

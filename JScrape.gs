@@ -9,6 +9,8 @@
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const DATA_TAB = 'IG data';
 const BATCH_SIZE = 10;
+const MAX_BATCH = 25;      // upper limit per click, to stay gentle with Instagram
+const PAUSE_MS = 3000;     // wait between lookups; spacing them out makes blocks less likely
 
 function onOpen() {
   SpreadsheetApp.getUi()
@@ -16,8 +18,8 @@ function onOpen() {
     .addItem('1. Save access token', 'saveToken')
     .addItem('2. Test connection', 'testConnection')
     .addSeparator()
-    .addItem('Fetch next 10 Ambassadors', 'fetchAmbassadors')
-    .addItem('Fetch next 10 Affiliates', 'fetchAffiliates')
+    .addItem('Fetch Ambassadors…', 'fetchAmbassadors')
+    .addItem('Fetch Affiliates…', 'fetchAffiliates')
     .addToUi();
 }
 
@@ -77,10 +79,26 @@ function call_(url) {
 
 /* ---------- fetching ---------- */
 
-function fetchAmbassadors() { fetchBatch_('Ambassadors'); }
-function fetchAffiliates() { fetchBatch_('Affiliates'); }
+function fetchAmbassadors() { askAndFetch_('Ambassadors'); }
+function fetchAffiliates() { askAndFetch_('Affiliates'); }
 
-function fetchBatch_(tabName) {
+// Ask how many accounts to fetch (1 to MAX_BATCH), defaulting to BATCH_SIZE
+function askAndFetch_(tabName) {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('Fetch ' + tabName,
+    'How many accounts? (1 to ' + MAX_BATCH + ', leave blank for ' + BATCH_SIZE + ')',
+    ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const text = res.getResponseText().trim();
+  const n = text === '' ? BATCH_SIZE : parseInt(text, 10);
+  if (!(n >= 1 && n <= MAX_BATCH)) {
+    ui.alert('Please enter a number from 1 to ' + MAX_BATCH + '.');
+    return;
+  }
+  fetchBatch_(tabName, n);
+}
+
+function fetchBatch_(tabName, batchSize) {
   const ss = SpreadsheetApp.getActive();
   const src = ss.getSheetByName(tabName);
   const out = getDataTab_(ss);
@@ -96,7 +114,7 @@ function fetchBatch_(tabName) {
   // Rows whose name cell is highlighted (any fill other than white) are skipped
   const fills = src.getRange(2, 1, src.getLastRow() - 1, 1).getBackgrounds();
   let count = 0;
-  for (let i = 0; i < rows.length && count < BATCH_SIZE; i++) {
+  for (let i = 0; i < rows.length && count < batchSize; i++) {
     const rowNum = i + 2;
     const [name, url] = rows[i];
     const introSent = rows[i][8];
@@ -134,7 +152,7 @@ function fetchBatch_(tabName) {
     }
     out.appendRow(record);
     count++;
-    Utilities.sleep(500);
+    Utilities.sleep(PAUSE_MS);
   }
   SpreadsheetApp.getUi().alert('Fetched ' + count + ' ' + tabName + ' accounts. See the "' + DATA_TAB + '" tab.');
 }

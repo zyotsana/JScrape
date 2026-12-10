@@ -69,9 +69,9 @@ Put this in P2 and fill down. It replaces the bracketed placeholders in the temp
 
 ## Usage
 
-- **JScrape → Fetch next 10 Ambassadors / Affiliates** to pull the next batch.
+- **JScrape → Fetch Ambassadors… / Fetch Affiliates…** and enter how many to pull (1–25).
 - To retry someone, delete their row in `IG data`.
-- To change batch size, edit `BATCH_SIZE` in the script.
+- The default batch size is `BATCH_SIZE`; lookups are spaced `PAUSE_MS` apart to avoid blocks.
 - Renew the token every ~60 days and save it again.
 
 ## Limits
